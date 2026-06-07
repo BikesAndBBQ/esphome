@@ -96,6 +96,13 @@ class CC1101Component : public Component,
   InternalGPIOPin *gdo0_pin_{nullptr};
   static void IRAM_ATTR gpio_intr(CC1101Component *arg);
 
+  // In FIFO/packet mode we own GDO0 as a plain GPIO (RX interrupt). In async
+  // serial mode GDO0 is the data line driven by remote_transmitter's RMT
+  // peripheral, so we must NOT call pin_mode() on it (that severs RMT routing).
+  bool gdo0_is_managed_() const {
+    return this->state_.PKT_FORMAT == static_cast<uint8_t>(PacketFormat::PACKET_FORMAT_FIFO);
+  }
+
   // Packet handling
   void call_listeners_(const std::vector<uint8_t> &packet, float freq_offset, float rssi, uint8_t lqi);
   Trigger<std::vector<uint8_t>, float, float, uint8_t> packet_trigger_;

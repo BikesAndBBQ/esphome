@@ -117,13 +117,14 @@ void CC1101Component::setup() {
   }
 
   // Defer pin mode setup until after all components have completed setup()
-  // This handles the case where remote_transmitter runs after CC1101 and changes pin mode
-  if (this->gdo0_pin_ != nullptr) {
+  // This handles the case where remote_transmitter runs after CC1101 and changes pin mode.
+  // Only claim the pin as a plain GPIO in FIFO/packet mode (where we need the RX
+  // interrupt). In async serial mode the pin is owned by remote_transmitter's RMT
+  // peripheral and calling pin_mode() here would sever the RMT routing.
+  if (this->gdo0_pin_ != nullptr && this->gdo0_is_managed_()) {
     this->defer([this]() {
       this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
-      if (this->state_.PKT_FORMAT == static_cast<uint8_t>(PacketFormat::PACKET_FORMAT_FIFO)) {
-        this->gdo0_pin_->attach_interrupt(&CC1101Component::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-      }
+      this->gdo0_pin_->attach_interrupt(&CC1101Component::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
     });
   }
 }
@@ -256,7 +257,11 @@ void CC1101Component::begin_tx() {
   // Ensure Packet Format is 3 (Async Serial)
   this->write_(Register::PKTCTRL0, 0x32);
   ESP_LOGV(TAG, "Beginning TX sequence");
-  if (this->gdo0_pin_ != nullptr) {
+  // In async serial mode GDO0 is driven by remote_transmitter's RMT peripheral;
+  // calling pin_mode() here would re-route the pad to a plain GPIO and sever the
+  // RMT signal, so the modulator would never see the data and nothing would be
+  // transmitted. Only touch the pin when we manage it ourselves (FIFO mode).
+  if (this->gdo0_pin_ != nullptr && this->gdo0_is_managed_()) {
     this->gdo0_pin_->detach_interrupt();
     this->gdo0_pin_->pin_mode(gpio::FLAG_OUTPUT);
   }
@@ -270,7 +275,9 @@ void CC1101Component::begin_tx() {
 
 void CC1101Component::begin_rx() {
   ESP_LOGV(TAG, "Beginning RX sequence");
-  if (this->gdo0_pin_ != nullptr) {
+  // See begin_tx(): in async serial mode the GDO0 pin belongs to
+  // remote_transmitter's RMT peripheral, so leave its pin mode alone.
+  if (this->gdo0_pin_ != nullptr && this->gdo0_is_managed_()) {
     this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
   }
   // Transition through IDLE to ensure FS_AUTOCAL calibration occurs
